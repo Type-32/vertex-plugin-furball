@@ -2,61 +2,85 @@
 /**
  * The kitty out on the desktop (`ownWindows` `desk`, bare): a window twice its size that follows it around the
  * screen's usable part, on whose bottom edge it walks; taller and wider while its bubble is open. The session window
- * sends it the things to do and what it's asked (`{things}`, `{shout}`), and hears its ticks (`{done}`, `{open}`) and
- * where it settles (`{x}`, a share of the screen's width).
+ * sends the current list and new requests. Only the session acts on a tick, an open or a change of position.
  */
-import type {WindowMessage, WindowProps} from '@type32/vertex-plugin'
+import type {WindowProps} from '@type32/vertex-plugin'
 import {onBeforeUnmount, onMounted, shallowRef, watch} from 'vue'
 import {context} from './context'
+import {position, toDesk, type ToDesk, type ToSession} from './messages'
 import {CELL} from './pet/draw'
 import type {Desk} from './pet/stage'
 import PetView from './PetView.vue'
 import type {Shout, Thing} from './things'
 
-const props = defineProps<WindowProps>()
+const props = defineProps<WindowProps<ToDesk, ToSession>>()
 const ctx = context()
-const scale = Number(props.params.scale) || 3
+const mounted = new AbortController()
+const signal = AbortSignal.any([mounted.signal, props.channel.signal, ctx.lifetime.signal])
+const scale = props.params.scale === 2 || props.params.scale === 4 ? props.params.scale : 3
 const size = CELL * scale
 const desk = shallowRef<Desk>()
 const things = shallowRef<Thing[]>([])
 const shout = shallowRef<Shout>()
-let told: number | undefined
-let timer: ReturnType<typeof setInterval> | undefined
 
-watch(() => ctx.config.value.onTop, on => void props.window.setAlwaysOnTop(on), {immediate: true})
+function report(error: unknown) {
+    if (!signal.aborted) console.error('[furball] desktop:', error)
+}
 
-const stop = props.channel.on((message) => {
-    if (!message || typeof message !== 'object' || Array.isArray(message)) return
-    if (Array.isArray(message.things)) things.value = message.things as unknown as Thing[]
-    if (message.shout && typeof message.shout === 'object') shout.value = message.shout as unknown as Shout
-})
-const post = (message: WindowMessage) => void props.channel.post(message).catch(() => {})
+function post(message: ToSession) {
+    if (!signal.aborted) void props.channel.post(message).catch(report)
+}
+
+const stopTop = watch(() => ctx.config.value.onTop, on => {
+    if (!signal.aborted) void props.window.setAlwaysOnTop(on).catch(report)
+}, {immediate: true})
+signal.addEventListener('abort', () => {
+    stopTop()
+    desk.value = undefined
+}, {once: true})
+onBeforeUnmount(() => mounted.abort())
 
 onMounted(async () => {
-    await props.window.setSize(size * 2, size * 2)
-    desk.value = {area: await props.window.workArea(), move: props.window.setPosition}
-    post({ready: true})
-})
-onBeforeUnmount(() => {
-    stop()
-    clearInterval(timer)
+    if (signal.aborted) return
+    try {
+        await props.window.setSize(size * 2, size * 2)
+        if (signal.aborted) return
+        const area = await props.window.workArea()
+        if (!signal.aborted) desk.value = {area, move: props.window.setPosition}
+    } catch (error) {
+        report(error)
+        if (!signal.aborted) await props.window.close().catch(report)
+    }
 })
 
 /** Once the kitty is drawn: put it where it last sat, and tell where it settles, now and then. */
 function started(stage: { pet: { x: number, grounded: boolean, state: string } }) {
-    const area = desk.value!.area
-    stage.pet.x = (typeof props.params.x === 'number' ? props.params.x : 0.5) * area.width
-    timer = setInterval(() => {
+    if (signal.aborted || !desk.value) return
+    const {width} = desk.value.area
+    stage.pet.x = (position(props.params) ? props.params.x : 0.5) * width
+    const stop = props.channel.on(message => {
+        if (signal.aborted || !toDesk(message)) return
+        if (message.type === 'things') things.value = message.things
+        else shout.value = message.shout
+    })
+    let told = Math.round(stage.pet.x)
+    const timer = setInterval(() => {
         const x = Math.round(stage.pet.x)
         if (!stage.pet.grounded || stage.pet.state === 'walk' || x === told) return
+        const message = {type: 'position', x: x / width} as const
+        if (!position(message)) return
         told = x
-        post({x: x / area.width})
+        post(message)
     }, 2000)
+    signal.addEventListener('abort', () => {
+        stop()
+        clearInterval(timer)
+    }, {once: true})
 }
 
-const thingKey = (thing: Thing) => ({source: thing.source, id: thing.id})
 function bubble(height: number | undefined) {
-    void props.window.setSize(height ? Math.max(size * 2, 272) : size * 2, size * 2 + (height ?? 0))
+    if (signal.aborted) return
+    void props.window.setSize(height ? Math.max(size * 2, 272) : size * 2, size * 2 + (height ?? 0)).catch(report)
 }
 </script>
 
@@ -68,8 +92,8 @@ function bubble(height: number | undefined) {
     :shout="shout"
     :desk="desk"
     @started="started"
-    @done="thing => post({done: thingKey(thing)})"
-    @open="thing => post({open: thingKey(thing)})"
+    @done="thing => post({type: 'done', source: thing.source, id: thing.id})"
+    @open="thing => post({type: 'open', source: thing.source, id: thing.id})"
     @bubble="bubble"
   />
 </template>

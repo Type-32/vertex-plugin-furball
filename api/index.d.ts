@@ -1,8 +1,5 @@
-/**
- * Furball's API, for other plugins: copy this file into yours, then `ctx.whenPlugin('furball', furball => …)` (or
- * `ctx.use('furball')`) is typed. Furball provides it in each session window where it's on. It only types; it imports
- * nothing of Furball's.
- */
+// Resolve the SDK's re-exported PluginApis before augmenting it, even when this package is imported first.
+import type {} from '@type32/vertex-plugin'
 
 /** One thing to do, as the kitty holds it up and lists it. */
 export interface FurballThing {
@@ -34,10 +31,15 @@ export interface FurballApi {
     cheer(): void
     /** The kitty startles and holds up `text` for a while (a reminder that's due). */
     nudge(text: string): void
+    /**
+     * After a nudge is set, call current listeners in registration order without waiting for them.
+     * They cannot veto it. Throws and rejected promises are logged separately. Returns an unsubscribe function.
+     */
+    onNudge(listener: (text: string) => void): () => void
 }
 
 declare module '@type32/vertex-plugin' {
     interface PluginApis {
-        furball: FurballApi
+        'companion@1': FurballApi
     }
 }

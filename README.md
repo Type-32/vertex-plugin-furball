@@ -13,7 +13,12 @@ Everything under it keeps working: only the kitty itself takes clicks.
 
 **Let the kitty out on the desktop** (command palette) and it leaves the window for the bottom edge of your screen,
 where it walks, sleeps and can be thrown about like in the window, above your other apps. **Call the kitty back** to
-bring it home; it also goes when its workspace window closes. Next time it comes out where it last sat.
+bring it home; it also goes when its workspace window closes. Its last spot is saved on this device, not in the
+workspace. If Vertex can't read that preference, the kitty stays home. Try the command again once it's readable.
+
+The workspace window owns the list and handles each click. If the session changes without closing that window,
+the desktop kitty can remain visible but disconnected. **Let the kitty out on the desktop** reconnects it to the
+current list without repeating earlier clicks, reminders or cheers. You can then call it back as usual.
 
 ## Things to do
 
@@ -29,8 +34,12 @@ for its own windows, and **Keep it above other windows** while it's out on the d
 
 ## Develop
 
+Use sibling checkouts `vertex/` (with service support and typed, cancellable window channels) and
+`vertex-plugin-furball/`. The build needs the local SDK's Vite preset to validate `provides`. From Furball:
+
 ```sh
-bun install
+(cd ../vertex && bun install --frozen-lockfile && cd packages/vertex-plugin && bun run build)
+bun install --frozen-lockfile
 bun run build       # dist/, the folder Vertex installs, and plugin.zip
 bun run typecheck
 bun run test
@@ -64,19 +73,37 @@ A cell that's empty in a row with fewer cells is never drawn.
 
 ### For other plugins
 
-Furball provides an API in each workspace window where it's on. Copy `src/api.ts` into your plugin (it only declares
-types, and types `ctx.use('furball')`), list `"furball?"` in your `requires`, then:
+Furball provides `companion@1` in workspace windows. [`@type32/vertex-furball-api`](api/index.d.ts) is its
+type-only contract. With the Vertex SDK installed, add `"@type32/vertex-furball-api": "file:../vertex-plugin-furball/api"`
+to your plugin's `devDependencies` and run `bun install`. Only `api/` is needed, not the plugin or its build.
+To distribute the declarations separately, run `npm pack` inside `api/` and install the resulting `.tgz` with
+`bun add -d /path/to/type32-vertex-furball-api-1.0.0.tgz` instead.
+
+List `"companion@1?"` in `requires` for optional integration. If no compatible provider is available,
+`ctx.use('companion@1')` returns `undefined` and the callback waits for one. The type import adds the service
+to the SDK's `PluginApis` without loading any code.
 
 ```ts
-ctx.whenPlugin('furball', furball => {
-    const remove = furball.source({id: 'my-plugin', label: 'My plugin', items: () => things.value, done: id => finish(id)})
-    furball.nudge('Stand up and stretch')
+import type {} from '@type32/vertex-furball-api'
+import {onScopeDispose} from 'vue'
+
+ctx.whenPlugin('companion@1', companion => {
+    onScopeDispose(companion.source({id: 'my-plugin', label: 'My plugin', items: () => things.value, done: id => finish(id)}))
+    onScopeDispose(companion.onNudge(text => console.log(text)))
+    companion.nudge('Stand up and stretch')
 })
 ```
 
-`items` is read in a Vue `computed`, so a reactive list is followed; `cheer()` makes the kitty hop.
+`items` is read in a Vue `computed`, so a reactive list is followed. Sources with different ids coexist; a new
+source with the same id replaces the old one. `cheer()` makes the kitty hop. After `nudge` sets the message,
+`onNudge` listeners run in registration order without waiting for promises. They cannot veto or edit the message.
+Furball logs each exception or rejection without stopping the other listeners. Dispose both registrations when
+the session or provider goes away, as above.
 
 ## Release
 
-Push a tag with `plugin.json`'s version (`git tag v0.1.0 && git push --tags`); the workflow builds the plugin and
-makes a release with `plugin.zip`.
+Set the repository variable `VERTEX_SDK_REVISION` to a reviewed full Vertex commit SHA with service support and typed,
+cancellable window channels.
+For a private checkout, set `VERTEX_DEPENDENCIES_TOKEN` to a read-only token for that repository.
+
+This checkout requires Vertex `1.0.0-beta.2` or later. A tag matching `plugin.json` builds a release with `plugin.zip`.

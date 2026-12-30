@@ -1,13 +1,14 @@
 {
   "id": "furball",
   "name": "Furball",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A pixel kitty along the bottom of your window: pet it, pick it up by the scruff, throw it.",
   "icon": "i-lucide-cat",
   "author": "CTRL Neo Studios",
   "repository": "https://github.com/Type-32/vertex-plugin-furball",
   "apiVersion": 1,
-  "minAppVersion": "1.0.0-beta.1",
+  "minAppVersion": "1.0.0-beta.2",
+  "provides": "companion@1",
   "ownWindows": [{"id": "desk", "width": 192, "height": 192, "resizable": false, "bare": true}],
   "config": {
     "overridable": {
